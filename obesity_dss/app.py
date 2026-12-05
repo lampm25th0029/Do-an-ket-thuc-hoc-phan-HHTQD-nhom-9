@@ -14,7 +14,11 @@ from dss.classifier import load_bundle, predict, risk_factors, LABELS_VI
 from dss.optimizer import solve_menus, PRESETS, BLOCK_NAMES_VI, filter_foods
 
 st.set_page_config(page_title="Hệ hỗ trợ quyết định dinh dưỡng", page_icon="🥗", layout="wide")
-
+MEMBERS = [
+    ("Bùi Lê Minh Nhựt", "25TH0015"),
+    ("Phạm Thị Minh Thuyết", "25TH0035"),
+    ("Phan Minh Lãm", "25TH0029"),
+]
 st.markdown("""
 <style>
 .main-title {font-size:2rem;color:#1E3A8A;font-weight:700;margin-bottom:0.2rem;}
@@ -75,7 +79,9 @@ page = st.sidebar.radio("Chức năng", [
     "5. Danh mục thực phẩm",
 ])
 st.sidebar.markdown("---")
-st.sidebar.caption("Đồ án môn Hệ hỗ trợ quyết định – Nhóm 9 (NT25CTH)")
+st.sidebar.markdown("**Đồ án môn Hệ hỗ trợ quyết định – Nhóm 9 (NT25CTH)**")
+for name, mssv in MEMBERS:
+    st.sidebar.markdown(f"- {name} – {mssv}")
 if bundle is None:
     st.sidebar.warning("Chưa có mô hình học máy. Chạy `python -m ml.train_model --data data/obesity.csv` để huấn luyện. "
                        "Các chức năng khác vẫn dùng được.")
