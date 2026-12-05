@@ -1,75 +1,114 @@
-# Hệ hỗ trợ quyết định chế độ ăn dựa trên mức độ béo phì và chế độ sinh hoạt
+# Hệ hỗ trợ quyết định chế độ ăn uống dựa trên mức độ béo phì và chế độ sinh hoạt
 
-Nhóm 9 – Hệ hỗ trợ quyết định (NT25CTH)
+Đồ án kết thúc học phần Hệ hỗ trợ quyết định – Nhóm 9 (NT25CTH)
 
-## Cấu trúc
+| Thành viên | MSSV |
+|---|---|
+| Bùi Lê Minh Nhựt | 25TH0015 |
+| Phạm Thị Minh Thuyết | 25TH0035 |
+| Phan Minh Lãm | 25TH0029 |
 
-```
-obesity_dss/
-├── app.py                      # Giao diện Streamlit (5 chức năng)
-├── dss/
-│   ├── config.py               # Các giả định & tham số (chỉnh tại đây)
-│   ├── nutrition.py            # BMI, BMR (Mifflin), TDEE, mục tiêu, kiểm tra đối tượng
-│   ├── classifier.py           # Nạp mô hình, dự đoán, giải thích theo luật
-│   ├── food_data.py            # Nạp danh mục thực phẩm
-│   └── optimizer.py            # Tối ưu thực đơn bằng ILP (PuLP + CBC), chẩn đoán vô nghiệm
-├── ml/
-│   ├── prepare_food_catalog.py # Làm sạch food_dataset.csv -> data/food_catalog.csv
-│   └── train_model.py          # Huấn luyện & so sánh 3 thuật toán, BMI baseline, giải thích
-├── data/
-│   ├── food_catalog.csv        # Danh mục thực phẩm đã làm sạch (sinh tự động)
-│   ├── extra_foods.csv         # Món bổ sung (rau củ quả), có ghi nguồn
-│   └── obesity.csv             # BỘ UCI – bạn tự tải về, xem bên dưới
-├── models/                     # Mô hình và bảng kết quả sau khi huấn luyện
-├── tests/test_scenarios.py     # Các trường hợp thử nghiệm
-└── requirements.txt
-```
+Giảng viên hướng dẫn: TS. Phạm Thị Thu Thúy, Khoa Công nghệ thông tin, Trường Đại học Nha Trang.
 
-## Cài đặt & chạy
+## 1. Giới thiệu
+
+Hệ thống hỗ trợ người trưởng thành khỏe mạnh lựa chọn chế độ ăn phù hợp với mục tiêu cân nặng. Hệ thống không chỉ dự đoán mức độ béo phì, mà còn đề xuất thực đơn, so sánh các phương án, phân tích ràng buộc khi không có phương án khả thi, và theo dõi lịch trình dinh dưỡng theo ngày.
+
+Ứng dụng được xây dựng bằng Python và Streamlit, gồm năm chức năng:
+
+1. Đánh giá tình trạng cân nặng bằng mô hình học máy kết hợp BMI.
+2. Xác định nhu cầu năng lượng và chỉ tiêu dinh dưỡng theo mục tiêu duy trì, giảm hoặc tăng cân.
+3. Đề xuất và tối ưu thực đơn một ngày bằng quy hoạch nguyên, có so sánh phương án và phê duyệt.
+4. Lịch trình dinh dưỡng theo ngày: theo dõi calories và đa lượng, gợi ý phần còn lại trong ngày.
+5. Danh mục thực phẩm với giá trị dinh dưỡng trên 100 g.
+
+## 2. Người dùng và phạm vi
+
+Đối tượng là người trưởng thành từ 18 đến 65 tuổi, khỏe mạnh, không mang thai và không mắc bệnh tim mạch hay chuyển hóa cần chế độ riêng. Hệ thống không đưa ra chế độ cho trẻ em, phụ nữ mang thai, người bệnh, hay người cần điều trị y khoa.
+
+Kết quả của hệ thống chỉ mang tính tham khảo để hỗ trợ lựa chọn chế độ ăn, không thay thế chẩn đoán của bác sĩ hoặc tư vấn của chuyên gia dinh dưỡng.
+
+## 3. Dữ liệu
+
+**Dữ liệu mức độ béo phì.** Bộ dữ liệu UCI "Estimation of obesity levels based on eating habits and physical condition" gồm 2.111 bản ghi, 16 biến đầu vào và nhãn 7 mức (từ thiếu cân đến béo phì loại III). Khoảng 77% bản ghi là dữ liệu tổng hợp. Nguồn: Palechor, F. M., & de la Hoz Manotas, A. (2019), Data in Brief, 25, 104344, https://archive.ics.uci.edu/dataset/544. Dữ liệu không đi kèm repo do giấy phép và kích thước; người chạy cần tải về và đặt tại `data/obesity.csv`. File `data/sample_obesity.csv` là 50 dòng mẫu để kiểm tra định dạng.
+
+**Dữ liệu thực phẩm.** Bộ dữ liệu thực phẩm do nhóm cung cấp gồm 162 món, có calories, protein, chất béo, carbohydrate, chất xơ và cholesterol trên 100 g phần ăn được, được làm sạch bằng `ml/prepare_food_catalog.py`. Nhóm bổ sung 14 món rau củ quả trong `data/extra_foods.csv`, lấy từ USDA FoodData Central (https://fdc.nal.usda.gov/) ở dạng tham khảo, cần đối chiếu lại từng giá trị trước khi báo cáo.
+
+**Giá tiền.** Cột giá trong `food_catalog.csv` là giá ước tính theo nhóm thực phẩm, được đánh dấu `price_is_placeholder = True`. Từ phiên bản hiện tại, ngân sách không còn là ràng buộc của bộ tối ưu trên giao diện, nên giá ước tính chỉ còn ảnh hưởng đến cột chi phí hiển thị.
+
+## 4. Kiến trúc và kỹ thuật DSS
+
+**Mô hình học máy.** `ml/train_model.py` so sánh Logistic Regression và Random Forest, có thể bật thêm XGBoost bằng tham số `--xgboost`. Mỗi thuật toán được chạy trên hai cấu hình: có và không có chiều cao, cân nặng. Kết quả gồm Accuracy, Precision, Recall, Macro-F1, Macro-F1 trung bình qua 5-fold cross-validation, và ma trận nhầm lẫn. Phân loại chỉ dựa trên BMI (ngưỡng WHO) được dùng làm mốc đối chiếu. Giải thích được thực hiện bằng Permutation Importance trên tập kiểm tra.
+
+**Công thức dinh dưỡng.** `dss/nutrition.py` tính năng lượng nghỉ cơ bản theo Mifflin–St Jeor (1990), nhân với hệ số vận động để ra TDEE, rồi điều chỉnh theo mục tiêu: duy trì bằng TDEE, giảm cân trừ 500 kcal, tăng cân cộng 300 kcal. Mức sàn an toàn là 1.500 kcal cho nam và 1.200 kcal cho nữ.
+
+Chỉ tiêu đa lượng được tính theo phần trăm năng lượng: protein 15–30%, chất béo 20–35%, carbohydrate 45–60%. Các khoảng này nằm trong khoảng AMDR của IOM (2005) nhưng thu hẹp hơn để thực đơn thực tế hơn. Chất xơ tối thiểu là 30 g với nam và 25 g với nữ, cholesterol tối đa 300 mg. Các giả định này được ghi trong `dss/config.py` để nhóm điều chỉnh.
+
+**Tối ưu thực đơn.** `dss/optimizer.py` giải bài toán quy hoạch nguyên (ILP) bằng PuLP và bộ giải CBC. Biến quyết định gồm khối lượng từng món theo bước 5 g và biến nhị phân chọn món. Ràng buộc gồm năng lượng trong khoảng ±5% mục tiêu, đa lượng và chất xơ trong khoảng đã nêu, số món và số nhóm tối thiểu để đảm bảo đa dạng, giới hạn khối lượng từng món và từng nhóm, và loại trừ theo nhóm hoặc theo món do người dùng chọn. Hàm mục tiêu cân bằng giữa chi phí ước tính và độ lệch năng lượng, theo ba mức ưu tiên. Mỗi lần giải sau đó loại phương án đã tìm để sinh ra các phương án khác nhau.
+
+Khi không có phương án khả thi, hệ thống bỏ lần lượt từng nhóm ràng buộc để xác định nhóm gây xung đột, và báo cáo cho người dùng.
+
+**Lịch trình.** Mục 4 giữ thực đơn theo từng ngày, tính tổng calories và đa lượng so với mục tiêu, và có thể gợi ý món cho phần còn lại trong ngày bằng cùng bộ tối ưu.
+
+**Phê duyệt.** Người dùng chọn và phê duyệt một phương án ở mục 3. Hệ thống lưu lại phương án cùng mục tiêu và tiêu chí đã áp dụng, và cảnh báo khi mục tiêu thay đổi so với lúc duyệt.
+
+## 5. Cài đặt và chạy
+
+Yêu cầu Python 3.12 trở lên.
 
 ```bash
-pip install -r requirements.txt
+cd obesity_dss
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install -r requirements.txt
+```
 
-# 1. Làm sạch dữ liệu thực phẩm (đã chạy sẵn, chạy lại nếu sửa food_dataset.csv)
+Chuẩn bị dữ liệu thực phẩm (đã có sẵn trong repo, chạy lại khi sửa file gốc):
+
+```bash
 python ml/prepare_food_catalog.py --input /đường/dẫn/food_dataset.csv
+```
 
-# 2. Tải bộ UCI "Estimation of obesity levels based on eating habits and physical condition"
-#    https://archive.ics.uci.edu/dataset/544/...  -> lưu thành data/obesity.csv
-#    (file gốc: ObesityDataSet_raw_and_data_sinthetic.csv)
-python -m ml.train_model --data data/obesity.csv            # thêm --xgboost nếu đã cài xgboost
+Huấn luyện mô hình sau khi đặt `data/obesity.csv`:
 
-# 3. Chạy ứng dụng
-streamlit run app.py
+```bash
+python -m ml.train_model --data data/obesity.csv
+```
 
-# 4. Chạy thử nghiệm
+Chạy kiểm thử logic tối ưu:
+
+```bash
 python -m tests.test_scenarios
 ```
 
-Nếu chưa huấn luyện mô hình, ứng dụng vẫn chạy: chức năng 1 chỉ hiển thị đánh giá theo BMI, các chức năng 2–5 hoạt động bình thường.
+Chạy ứng dụng:
 
-## Ánh xạ với góp ý của cô
+```bash
+python -m streamlit run app.py
+```
 
-| Yêu cầu của cô | Vị trí trong hệ thống |
-|---|---|
-| Phân tích dữ liệu, tiền xử lý, 3 thuật toán, Accuracy/Precision/Recall/Macro-F1 | `ml/train_model.py`, bảng trong `models/metrics_summary.csv` và mục 1 của app |
-| So sánh có/không có chiều cao, cân nặng; đối chiếu BMI | `train_model.py` (variants + baseline BMI) |
-| SHAP hoặc Feature Importance | Permutation importance: `models/feature_importance_*.csv` |
-| Chức năng 1: đánh giá tình trạng cân nặng | Trang 1 |
-| Chức năng 2: nhu cầu dinh dưỡng theo 3 mục tiêu | Trang 2, `dss/nutrition.py` |
-| Chức năng 3: đề xuất thực đơn | Trang 3 |
-| Chức năng 4: tối ưu & so sánh, thông báo nguyên nhân khi vô nghiệm | Trang 3, `dss/optimizer.py` |
-| Chức năng 5: What-if | Trang 4 |
-| Trường hợp thử nghiệm | `tests/test_scenarios.py` |
-| Giới hạn đối tượng người trưởng thành khỏe mạnh | `dss/nutrition.py::check_eligibility` |
+Nếu chưa huấn luyện mô hình, ứng dụng vẫn chạy: chức năng 1 chỉ hiển thị đánh giá theo BMI, các chức năng còn lại hoạt động đầy đủ.
 
-## Điểm cần nhóm hoàn thiện trước khi nộp
+## 6. Hướng dẫn sử dụng nhanh
 
-1. **Giá tiền:** cột `price_vnd_per_100g` hiện là giá **ước tính theo nhóm** (đánh dấu `price_is_placeholder = True`). Cần khảo sát giá thật (chợ/siêu thị) và ghi rõ cách xác định, như cô yêu cầu.
-2. **Giá trị dinh dưỡng rau củ quả** trong `extra_foods.csv` là giá trị tham khảo, cần đối chiếu trực tiếp trên https://fdc.nal.usda.gov/ và ghi nguồn cụ thể.
-3. **Thực đơn theo bữa:** hiện mô hình tối ưu theo **một ngày**, chưa chia sáng/trưa/tối. Có thể mở rộng bằng biến `x[i,m]` theo bữa; đây là bước tiếp theo.
-4. **Chạy kiểm thử:** thư mục này được xây dựng và kiểm tra logic ràng buộc trong môi trường không cài được PuLP; hãy chạy `python -m tests.test_scenarios` trên máy của nhóm để xác nhận.
-5. **Dữ liệu tổng hợp:** khoảng 77% bản ghi UCI là dữ liệu tổng hợp, cần nêu rõ trong báo cáo về giới hạn của mô hình.
+Ở mục 1, nhập thông tin cá nhân và thói quen, bấm Đánh giá. Kết quả dự đoán và BMI hiển thị ở đầu trang. Ở mục 2, nhập cân nặng để tính mục tiêu và chọn mục tiêu. Ở mục 3, đặt ràng buộc, chọn ưu tiên và bấm Tối ưu thực đơn, sau đó so sánh các phương án, phê duyệt một phương án và thêm vào lịch trình. Ở mục 4, xem lịch trình các ngày và chi tiết từng ngày. Mục 5 tra cứu giá trị dinh dưỡng.
 
-## Miễn trừ trách nhiệm
+## 7. Responsible DSS
 
-Hệ thống chỉ mang tính tham khảo cho đồ án, không thay thế chẩn đoán của bác sĩ hay tư vấn của chuyên gia dinh dưỡng. Không áp dụng cho trẻ em, phụ nữ mang thai hoặc người có bệnh lý cần chế độ riêng.
+Hệ thống nêu rõ phạm vi đối tượng, không thay thế bác sĩ hay chuyên gia dinh dưỡng, và hiển thị cảnh báo ở mọi kết quả đánh giá. Mô hình học máy được huấn luyện trên dữ liệu chủ yếu là dữ liệu tổng hợp, nên không dùng để chẩn đoán cá nhân. Hệ thống không lưu dữ liệu cá nhân lâu dài: lịch trình và phê duyệt chỉ tồn tại trong phiên làm việc. Ngân sách không còn là ràng buộc trên giao diện vì giá thay đổi theo thị trường, và bản thân dữ liệu giá hiện chỉ là ước tính.
+
+## 8. Giới hạn
+
+Thực đơn tối ưu theo một ngày, chưa chia theo sáng, trưa, tối và bữa phụ, và chưa có thực đơn theo tuần. Mục tiêu năng lượng dùng công thức ước tính, không đo trực tiếp chuyển hóa cơ bản. Dữ liệu thực phẩm còn ít món và chủ yếu là món phổ biến, chưa bao phủ đầy đủ. Giá tiền là ước tính. Lịch trình không được lưu lâu dài. Mô hình học máy có độ chính xác phụ thuộc chất lượng dữ liệu tổng hợp.
+
+## 9. Tài liệu tham khảo
+
+Mifflin, M. D., et al. (1990). A new predictive equation for resting energy expenditure in healthy individuals. American Journal of Clinical Nutrition, 51(2), 241–247.
+
+Institute of Medicine (2005). Dietary Reference Intakes for Energy, Carbohydrate, Fiber, Fat, Fatty Acids, Cholesterol, Protein, and Amino Acids. Washington, DC: The National Academies Press.
+
+World Health Organization. Obesity and overweight. https://www.who.int/news-room/fact-sheets/detail/obesity-and-overweight
+
+Palechor, F. M., & de la Hoz Manotas, A. (2019). Dataset for estimation of obesity levels based on eating habits and physical condition in individuals from Colombia, Peru and Mexico. Data in Brief, 25, 104344.
+
+U.S. Department of Agriculture. FoodData Central. https://fdc.nal.usda.gov/
