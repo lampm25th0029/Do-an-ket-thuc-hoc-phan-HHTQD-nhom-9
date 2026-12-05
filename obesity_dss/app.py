@@ -17,7 +17,7 @@ from dss.optimizer import solve_menus, PRESETS, BLOCK_NAMES_VI
 
 st.set_page_config(page_title="Hệ hỗ trợ quyết định dinh dưỡng", page_icon="🥗", layout="wide")
 
-# Thành viên nhóm. Điền MSSV của Nhựt và Thuyết trước khi push.
+# Thành viên nhóm
 MEMBERS = [
     ("Bùi Lê Minh Nhựt", "25TH0015"),
     ("Phạm Thị Minh Thuyết", "25TH0035"),
@@ -77,6 +77,7 @@ st.session_state.setdefault("targets", None)
 st.session_state.setdefault("goal", "Giảm cân")
 st.session_state.setdefault("menu_result", None)
 st.session_state.setdefault("schedule", {})
+st.session_state.setdefault("approved_plan", None)
 
 
 def yn(v):
@@ -310,6 +311,14 @@ elif page.startswith("2."):
     st.session_state["targets"] = t
     st.caption(f"Tính theo cân nặng {weight_goal:.1f} kg, chiều cao {pr['Height_cm']:.0f} cm, tuổi {pr['Age']}.")
 
+    ap = st.session_state["approved_plan"]
+    if ap:
+        if ap["targets"]["kcal"] != t["kcal"]:
+            st.warning(f"Phương án đã duyệt tính cho mục tiêu {ap['targets']['kcal']} kcal, "
+                       f"hiện tại là {t['kcal']} kcal. Nên duyệt lại phương án ở mục 3.")
+        st.info(f"Phương án đã duyệt: **{ap['preset']}**, {ap['totals']['kcal']} kcal, "
+                f"{len(ap['items'])} món. Thêm vào lịch trình bằng nút ở mục 3.")
+
     c1, c2, c3 = st.columns(3)
     c1.metric("Năng lượng nghỉ cơ bản (BMR)", f"{t['bmr']} kcal")
     c2.metric("Năng lượng tiêu hao (TDEE)", f"{t['tdee']} kcal")
@@ -420,11 +429,50 @@ elif page.startswith("3."):
                     st.progress(min(tt["fiber"] / t["fiber_min"], 1.0) if t["fiber_min"] > 0 else 1.0,
                                 text=f"Chất xơ: {tt['fiber']} g (tối thiểu {t['fiber_min']} g)")
 
+                    if st.session_state["approved_plan"] and st.session_state["approved_plan"]["alt"] == k:
+                        st.success("✅ Đây là phương án đã được phê duyệt")
+                    if st.button(f"✔️ Phê duyệt phương án {k}", key=f"approve_{k}"):
+                        st.session_state["approved_plan"] = {
+                            "alt": k,
+                            "preset": a["preset"],
+                            "items": a["items"],
+                            "totals": tt,
+                            "targets": {key: t[key] for key in [
+                                "goal", "kcal", "protein_min", "protein_max", "fat_min", "fat_max",
+                                "carb_min", "carb_max", "fiber_min", "chol_max"]},
+                            "criteria": {
+                                "Loại trừ nhóm": excluded_groups,
+                                "Loại trừ món": excluded_foods,
+                                "Loại món chiên/rán": avoid_fried,
+                                "Ưu tiên": preset,
+                                "Số món tối thiểu": min_items,
+                                "Số nhóm tối thiểu": min_groups,
+                            },
+                        }
+                        st.rerun()
+
                     if st.button(f"➕ Thêm thực đơn này vào lịch trình ngày {apply_date.strftime('%d/%m/%Y')}",
                                  key=f"add_menu_{k}"):
                         add_items(apply_date.isoformat(), a["items"])
                         st.success("Đã thêm vào lịch trình. Xem ở mục 4.")
             st.caption("Giá trị dinh dưỡng lấy từ bộ dữ liệu thực phẩm. Khối lượng chọn theo bước 5 g.")
+
+    ap = st.session_state["approved_plan"]
+    if ap:
+        st.markdown("---")
+        st.subheader("📋 Phương án đã phê duyệt")
+        st.markdown(f"**Ưu tiên:** {ap['preset']}  |  **Mục tiêu:** {ap['targets']['goal']} – {ap['targets']['kcal']} kcal/ngày")
+        st.markdown("**Tiêu chí và ràng buộc đã áp dụng:**")
+        st.table(pd.DataFrame(
+            [{"Tiêu chí": k, "Giá trị": ", ".join(map(str, v)) if isinstance(v, list) else str(v)}
+             for k, v in ap["criteria"].items()]))
+        st.dataframe(pd.DataFrame([{
+            "Món": it["food"].capitalize(), "Khẩu phần (g)": it["grams"], "Calories": it["kcal"],
+            "Protein (g)": it["protein"], "Chất xơ (g)": it["fiber"],
+        } for it in ap["items"]]), hide_index=True, use_container_width=True)
+        if st.button("Hủy phê duyệt"):
+            st.session_state["approved_plan"] = None
+            st.rerun()
 
 
 # ---------------------------------------------------------
@@ -434,6 +482,14 @@ elif page.startswith("4."):
     t = require_targets()
     st.markdown('<div class="main-title">📅 Lịch trình dinh dưỡng</div>', unsafe_allow_html=True)
     st.markdown('<div class="sub-title">Theo dõi các món đã ăn và dự kiến trong từng ngày, xem ảnh hưởng đến mục tiêu.</div>', unsafe_allow_html=True)
+
+    ap = st.session_state["approved_plan"]
+    if ap:
+        if ap["targets"]["kcal"] != t["kcal"]:
+            st.warning(f"Phương án đã duyệt tính cho mục tiêu {ap['targets']['kcal']} kcal, "
+                       f"hiện tại là {t['kcal']} kcal. Nên duyệt lại phương án ở mục 3.")
+        st.info(f"Phương án đã duyệt: **{ap['preset']}**, {ap['totals']['kcal']} kcal, "
+                f"{len(ap['items'])} món. Thêm vào lịch trình bằng nút ở mục 3.")
 
     today = date.today()
     schedule = st.session_state["schedule"]
@@ -463,7 +519,6 @@ elif page.startswith("4."):
                     st.session_state["sel_day"] = iso
                     st.session_state.pop("remainder", None)
 
-    # Tổng hợp các ngày đã có món
     rows = []
     for iso in sorted(schedule):
         items = schedule[iso]
