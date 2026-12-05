@@ -2,29 +2,36 @@
 """
 Bài toán tối ưu thực đơn 1 ngày (Integer Linear Programming, PuLP + CBC).
 
-Biến quyết định (đơn vị 100 g):
-    x_i  : khối lượng món i (đơn vị 100 g), liên tục
+Biến quyết định (đơn vị: bước 5 g):
+    x_i  : số bước 5 g của món i (số nguyên) -> khối lượng = 5 * x_i gam
     y_i  : 1 nếu chọn món i, 0 nếu không (nhị phân)
+Nhờ x_i là số nguyên theo bước 5 g, tổng dinh dưỡng trong bài toán
+khớp chính xác với thực đơn hiển thị (không còn sai số làm tròn).
+
 Ràng buộc:
     - năng lượng trong [mục tiêu*(1-tol), mục tiêu*(1+tol)]
     - protein, chất béo, carb trong khoảng gam tính từ % năng lượng
     - chất xơ >= tối thiểu; cholesterol <= tối đa
     - tổng chi phí <= ngân sách (nếu có)
     - đa dạng: tối thiểu số món và số nhóm thực phẩm
-    - loại trừ món/nhóm người dùng không ăn
-Hàm mục tiêu: w_cost * chi_phí + w_dev * |năng_lượng - mục_tiêu|
-Nếu vô nghiệm: chạy chẩn đoán (bỏ từng nhóm ràng buộc để xem nhóm nào gây xung đột).
+    - loại trừ món/nhóm người dùng không ăn, loại món chiên/rán (tùy chọn)
+Hàm mục tiêu: w_cost * chi_phí/1000 + w_dev * |năng_lượng - mục_tiêu|/10
+Nếu vô nghiệm: chẩn đoán bằng cách bỏ từng nhóm ràng buộc và tính ngân sách tối thiểu.
 """
 import numpy as np
 import pulp
 from . import config as C
 
-MAX_UNITS = 3.0            # tối đa 300 g mỗi món (món thông thường)
-SPICE_MAX_UNITS = 0.15     # gia vị/nước chấm tối đa 15 g mỗi món
-DRINK_MAX_UNITS = 2.0      # nước giải khát tối đa 200 g mỗi món
-MIN_UNITS_IF_CHOSEN = 0.25 # nếu đã chọn thì tối thiểu 25 g
-# Giới hạn tổng khối lượng mỗi nhóm trong 1 ngày (đơn vị 100 g) để tránh thực đơn toàn đồ chiên/ngọt
-GROUP_MAX_UNITS = {"Đồ ngọt & chế biến sẵn": 1.0}
+STEP_G = 5                   # khối lượng được chọn theo bước 5 g
+K = STEP_G / 100.0           # 1 bước = 5 g = 0,05 lần giá trị trên 100 g
+
+MAX_G = 300                  # tối đa 300 g mỗi món
+SPICE_MAX_G = 15             # gia vị/nước chấm tối đa 15 g mỗi món
+DRINK_MAX_G = 200            # nước giải khát tối đa 200 g mỗi món
+MIN_G_IF_CHOSEN = 25         # nếu đã chọn thì tối thiểu 25 g
+
+# Tổng khối lượng tối đa mỗi nhóm trong 1 ngày (gam)
+GROUP_MAX_G = {"Đồ ngọt & chế biến sẵn": 100}
 
 # (trọng số chi phí, trọng số lệch calories)
 PRESETS = {
@@ -52,31 +59,34 @@ def filter_foods(catalog, excluded_foods=(), excluded_groups=(), avoid_fried=Fal
     return catalog[mask].reset_index(drop=True)
 
 
-def _item_caps(df):
+def _item_caps_units(df):
+    """Số bước 5 g tối đa cho từng món."""
     sg = df["source_group"].str.lower()
-    caps = np.full(len(df), MAX_UNITS)
-    caps[sg.str.startswith("gia vị").values] = SPICE_MAX_UNITS
-    caps[sg.str.startswith("nước giải khát").values] = DRINK_MAX_UNITS
-    return caps
+    caps_g = np.full(len(df), MAX_G, dtype=float)
+    caps_g[sg.str.startswith("gia vị").values] = SPICE_MAX_G
+    caps_g[sg.str.startswith("nước giải khát").values] = DRINK_MAX_G
+    return (caps_g // STEP_G).astype(int)
 
 
 def _solve(df, t, budget, min_items, min_groups, weights, skip=(), no_goods=(), time_limit=20):
     n = len(df)
-    kcal = df["calories"].values
-    prot = df["protein"].values
-    fat = df["fat"].values
-    carb = df["carbohydrates"].values
-    fib = df["fiber"].values
-    chol = df["cholesterol"].values
-    price = df["price_vnd_per_100g"].values
-    caps = _item_caps(df)
+    # Giá trị dinh dưỡng và giá của 1 bước 5 g
+    kcal = df["calories"].values * K
+    prot = df["protein"].values * K
+    fat = df["fat"].values * K
+    carb = df["carbohydrates"].values * K
+    fib = df["fiber"].values * K
+    chol = df["cholesterol"].values * K
+    price = df["price_vnd_per_100g"].values * K
+    caps = _item_caps_units(df)
+    min_units = MIN_G_IF_CHOSEN // STEP_G
 
     prob = pulp.LpProblem("menu", pulp.LpMinimize)
     y = [pulp.LpVariable(f"y_{i}", cat="Binary") for i in range(n)]
-    x = [pulp.LpVariable(f"x_{i}", lowBound=0, upBound=float(caps[i])) for i in range(n)]
+    x = [pulp.LpVariable(f"x_{i}", lowBound=0, upBound=int(caps[i]), cat="Integer") for i in range(n)]
     for i in range(n):
-        prob += x[i] <= float(caps[i]) * y[i]
-        prob += x[i] >= MIN_UNITS_IF_CHOSEN * y[i]
+        prob += x[i] <= int(caps[i]) * y[i]
+        prob += x[i] >= min_units * y[i]
 
     E = pulp.lpSum(kcal[i] * x[i] for i in range(n))
     COST = pulp.lpSum(price[i] * x[i] for i in range(n))
@@ -109,10 +119,10 @@ def _solve(df, t, budget, min_items, min_groups, weights, skip=(), no_goods=(), 
     if budget is not None and "budget" not in skip:
         prob += COST <= budget
 
-    for g, cap in GROUP_MAX_UNITS.items():
+    for g, cap_g in GROUP_MAX_G.items():
         idx = df.index[df["category"] == g].tolist()
         if idx:
-            prob += pulp.lpSum(x[i] for i in idx) <= cap
+            prob += pulp.lpSum(x[i] for i in idx) <= cap_g / STEP_G
 
     if "diversity" not in skip:
         prob += pulp.lpSum(y) >= min_items
@@ -138,10 +148,13 @@ def _solve(df, t, budget, min_items, min_groups, weights, skip=(), no_goods=(), 
     if pulp.LpStatus[prob.status] != "Optimal":
         return None
 
-    chosen = [i for i in range(n) if y[i].value() is not None and y[i].value() > 0.5 and x[i].value() > 1e-6]
-    items, totals = [], {"kcal": 0.0, "protein": 0.0, "fat": 0.0, "carb": 0.0, "fiber": 0.0, "chol": 0.0, "cost": 0.0}
+    chosen = [i for i in range(n)
+              if y[i].value() is not None and y[i].value() > 0.5 and x[i].value() > 0.5]
+
+    items = []
+    totals = {"kcal": 0.0, "protein": 0.0, "fat": 0.0, "carb": 0.0, "fiber": 0.0, "chol": 0.0, "cost": 0.0}
     for i in chosen:
-        grams = max(5, int(round(x[i].value() * 100 / 5)) * 5)  # làm tròn 5 g
+        grams = int(round(x[i].value())) * STEP_G
         f = grams / 100
         row = df.iloc[i]
         item = {
@@ -158,9 +171,15 @@ def _solve(df, t, budget, min_items, min_groups, weights, skip=(), no_goods=(), 
             "cost": round(row["price_vnd_per_100g"] * f),
         }
         items.append(item)
-        for k_total, k_item in [("kcal", "kcal"), ("protein", "protein"), ("fat", "fat"),
-                                ("carb", "carb"), ("fiber", "fiber"), ("chol", "chol"), ("cost", "cost")]:
-            totals[k_total] += item[k_item]
+        # Cộng tổng từ giá trị chưa làm tròn để khớp đúng ràng buộc
+        totals["kcal"] += row["calories"] * f
+        totals["protein"] += row["protein"] * f
+        totals["fat"] += row["fat"] * f
+        totals["carb"] += row["carbohydrates"] * f
+        totals["fiber"] += row["fiber"] * f
+        totals["chol"] += row["cholesterol"] * f
+        totals["cost"] += row["price_vnd_per_100g"] * f
+
     totals = {k: round(v, 1) for k, v in totals.items()}
     return {
         "items": items,
