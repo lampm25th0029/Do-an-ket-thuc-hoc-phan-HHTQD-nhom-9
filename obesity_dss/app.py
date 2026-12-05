@@ -19,8 +19,8 @@ st.set_page_config(page_title="Hệ hỗ trợ quyết định dinh dưỡng", p
 
 # Thành viên nhóm. Điền MSSV của Nhựt và Thuyết trước khi push.
 MEMBERS = [
-    ("Bùi Lê Minh Nhựt", "ĐIỀN_MSSV"),
-    ("Phạm Thị Minh Thuyết", "ĐIỀN_MSSV"),
+    ("Bùi Lê Minh Nhựt", "25TH0015"),
+    ("Phạm Thị Minh Thuyết", "25TH0035"),
     ("Phan Minh Lãm", "25TH0029"),
 ]
 
